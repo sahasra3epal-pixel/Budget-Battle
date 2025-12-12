@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--Financial Snakes & Ladders game, >
+
+    Age-based finance rules: Monthly allowance (age 6–12: ₹500; age 13–22: ₹1,000; adults: random ₹25,000–₹1,00,000/₹1,00,000–₹5,00,000)
+
+    Savings/investment choices: Piggy Bank, Savings Account, FD, Recurring Deposit (for kids) or Low/Med/High Risk portfolios (for adults)
+
+    Stock market logic: Ladders = market booms (85% bonus); Snakes = crashes (65% loss)
+
+    Dice roll animation and rolled number display
+
+    Star token on the player’s cell 
+
+    No snake on step 100 (final cell is always safe)
+
+    All icons requested (🎲, 💰, 🐷, 📈, 🐍, 🏆, etc.) as emoji for visual clarity and accessibility
+
+    Event log for finance messages
+-->
+<head>
+  <meta charset="UTF-8">
+  <title>Financial Snakes & Ladders</title>
+  <style>
+    body { font-family: sans-serif; max-width: 2000px; margin: 20px auto; text-align: center; background-color: #f8f9fa; }
+    #board { display: grid; grid-template-columns: repeat(20, 1fr); gap: 8px; margin: 20px auto; max-width: 800px; }
+    .cell { border: 1px solid #aaa; padding: 10px; border-radius: 5px; height: 60px; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #fafafa; position: relative; }
+    .cell:hover { background-color: #e9f7ef; }
+    .player { background-color: #cce5ff; font-weight: bold; }
+    .snake { background-color: #ffadad; }
+    .ladder { background-color: #caffbf; }
+    .cell .number { font-size: 16px; font-weight: bold; }
+    .cell .event-dot { font-size: 20px; position: absolute; bottom: 2px; }
+    #controls, #choices, #status { margin: 10px auto; max-width: 600px; }
+    #currentAmount { font-size: 18px; font-weight: bold; color: #2e7d32; margin: 10px 0; }
+    #message { margin: 10px 0; font-size: 16px; }
+    #events { max-height: 150px; overflow-y: auto; margin: 10px auto; border: 1px solid #ccc; padding: 8px; border-radius: 5px; text-align: center; background: #f5f5f5; }
+    .event { margin: 5px 0; padding: 3px; border-left: 4px solid #4CAF50; background-color: #e9f9ec; }
+    .event.bad { border-left: 4px solid #ff6b6b; background-color: #fff5f5; }
+    button { font-size: 16px; padding: 8px 16px; margin: 5px; border-radius: 5px; border: none; cursor: pointer; background-color: #4CAF50; color: white; }
+    button:disabled { background-color: #cccccc; cursor: not-allowed; }
+    select, input, label { margin: 5px; }
+    #savingOptions, #investmentOptions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 10px 0; }
+    #savingOptions label, #investmentOptions label { flex: 1 1 150px; background-color: #f0f8ff; padding: 8px; border-radius: 5px; }
+    h1, h2 { color: #0066cc; }
+    #trophy { font-size: 24px; display: none; }
+    /* Dice roll animation & display */
+    .dice-roller { display: flex; flex-direction: column; align-items: center; margin: 10px 0; }
+    .dice-animation { background: #fff; border: 3px solid #444; border-radius: 12px; width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; margin: 10px auto; font-size: 28px; font-weight: bold; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-10px); }
+      40% { transform: translateX(10px); }
+      60% { transform: translateX(-10px); }
+      80% { transform: translateX(10px); }
+    }
+    .shake { animation: shake 0.5s ease-in-out; }
+    .dice-rolled { font-weight: bold; color: #0066cc; margin-top: 5px; }
+    /* Star token size */
+    .token { font-size: 36px; margin: 2px 0; display: block; }
+  </style>
+</head>
+<body>
+  <h1> BUDGET BATTLES 🐍⬆️✨</h1>
+  
+  <!-- Setup screens -->
+  <div id="controls">
+    <label>Enter Age: <input type="number" id="ageInput" min="6" max="60" required></label>
+    <button id="startButton" disabled>Start Game 🚀</button>
+  </div>
+  
+  <div id="choices" style="display:none;">
+    <p id="ageBand"></p>
+    <div id="savingOptions"></div>
+    <div id="investmentOptions" style="display:none;"></div>
+    <button id="submitChoice">Submit</button>
+  </div>
+  
+  <!-- Game status bar -->
+  <div id="status">
+    <div id="currentAmount"></div>
+    <div id="currentPhase"></div>
+  </div>
+
+  <!-- Dice roll animation -->
+  <div class="dice-roller" id="diceRoller" style="display:none;">
+    <div id="diceAnimation" class="dice-animation"></div>
+    <div id="diceRolled" class="dice-rolled"></div>
+  </div>
+
+  <!-- Board (100 cells) -->
+  <div id="board"></div>
+
+  <!-- Game messages and events -->
+  <div id="events"></div>
+  <button id="dice" disabled>Roll Dice 🎲</button>
+  <button id="reset">Reset Game</button>
+  <div id="trophy">🏆 You Win!</div>
+
+  <script>
+    // Board and game config
+    const BOARD_SIZE = 100;
+    let gameState = {
+      age: null, position: 0, asset: 0, allowance: 0, method: null, isYoung: false,
+      riskProfile: null, stocksRatio: 0, invested: 0, dice: null, lastRoll: null
+    };
+    // Saving products: Piggy Bank 🐷, Savings Account 💳, Fixed Deposit 💹, RD 🔄
+    const SAVINGS = [
+      { name: "Piggy Bank 🐷", returnPct: 0 },
+      { name: "Savings Account 💳", returnPct: 3 },
+      { name: "Fixed Deposit 💹", returnPct: 5 },
+      { name: "Recurring Deposit 🔄", returnPct: 6 }
+    ];
+    // Risk options: Low (30%📈), Medium (50%📈), High (75%📈)
+    const RISK_OPTIONS = [
+      { name: "Low Risk", pctStocks: 30, desc: "70% Savings, 30% Stocks 📈" },
+      { name: "Medium Risk", pctStocks: 50, desc: "50% Savings, 50% Stocks 📈" },
+      { name: "High Risk", pctStocks: 75, desc: "25% Savings, 75% Stocks 📈" }
+    ];
+    // Snakes list: 🐍 snake event names
+    const SNAKE_LIST = [
+      { name: "🐍 Spent on Arcade", desc: "Wasted money on games 😱", money: 0.1 },
+      { name: "🐍 Bought Junk Food", desc: "Spent on unhealthy snacks 😱", money: 0.1 },
+      { name: "🐍 Lost Money", desc: "Money misplaced 😱", money: 0.2 },
+      { name: "🐍 Loaned to Unknown", desc: "Couldn't get back 😱", money: 0.3 }
+    ];
+    // Snakes on these board positions (0-based; last cell is 99, so NEVER include 99)
+    const SNAKE_POSITIONS = [5,9,11,17,22,26,33,37,47,42,53,59,63,67,74,78,86,83,93,98,];
+    // Ladders: ⬆️✨ ladder event
+    const LADDERS = {
+      4: { to: 9, desc: "⬆️✨ Smart saving bonus 🎉" },
+      8: { to: 14, desc: "⬆️✨ Early completion bonus 🎉" },
+      12: { to: 18, desc: "⬆️✨ Good investment bonus 🎉" },
+      16: { to:22, desc: "⬆️✨ Gift from relatives 🎁" },
+      20: { to: 25, desc: "⬆️✨ Found hidden money 💸" },
+      24: { to: 28, desc: "⬆️✨ Lucky day! 🍀" },
+      32: { to: 84, desc: "⬆️✨ Smart saving bonus 🎉" },
+      36: { to: 45, desc: "⬆️✨ Early completion bonus 🎉" },
+      40: { to:51 , desc: "⬆️✨ Good investment bonus 🎉" },
+      44: { to: 64, desc: "⬆️✨ Gift from relatives 🎁" },
+      48: { to: 90, desc: "⬆️✨ Found extra money 💸" },
+      52: { to: 57, desc: "⬆️✨ Lucky day! 🍀" }
+     };
+    // UI elements
+    const board = document.getElementById("board");
+    const diceBtn = document.getElementById("dice");
+    const resetBtn = document.getElementById("reset");
+    const ageInput = document.getElementById("ageInput");
+    const startBtn = document.getElementById("startButton");
+    const choicesDiv = document.getElementById("choices");
+    const savingOptions = document.getElementById("savingOptions");
+    const investmentOptions = document.getElementById("investmentOptions");
+    const submitBtn = document.getElementById("submitChoice");
+    const ageBand = document.getElementById("ageBand");
+    const currentAmount = document.getElementById("currentAmount");
+    const currentPhase = document.getElementById("currentPhase");
+    const message = document.getElementById("message");
+    const events = document.getElementById("events");
+    const trophy = document.getElementById("trophy");
+    const diceRoller = document.getElementById("diceRoller");
+    const diceAnim = document.getElementById("diceAnimation");
+    const diceRolled = document.getElementById("diceRolled");
+
+    // Enable/disable start button as age is entered
+    ageInput.addEventListener("input", updateStartButton);
+    startBtn.addEventListener("click", startGame);
+    submitBtn.addEventListener("click", submitChoices);
+    diceBtn.addEventListener("click", rollDice);
+    resetBtn.addEventListener("click", resetGame);
+    ageInput.addEventListener('keyup', function(e) {
+      if (e.key === 'Enter' && ageInput.value >= 6 && ageInput.value <= 60) {
+        startGame();
+      }
+    });
+
+    function updateStartButton() {
+      startBtn.disabled = !(ageInput.value >= 6 && ageInput.value <= 60);
+    }
+
+    function startGame() {
+      gameState.age = parseInt(ageInput.value);
+      document.getElementById("controls").style.display = "none";
+      choicesDiv.style.display = "block";
+      ageBand.textContent = `Age: ${gameState.age}`;
+      
+      // Set allowance & options
+      if (gameState.age >= 6 && gameState.age <= 12) {
+        gameState.allowance = 500;
+        gameState.isYoung = true;
+        ageBand.textContent += " (6–12): Allowance ₹500/month";
+        savingOptions.innerHTML = SAVINGS.map(m => `
+          <label><input type="radio" name="saving" value="${m.name}" required> ${m.name}</label>
+        `).join("");
+      } else if (gameState.age >= 13 && gameState.age <= 22) {
+        gameState.allowance = 1000;
+        gameState.isYoung = true;
+        ageBand.textContent += " (13–22): Allowance ₹1000/month";
+        savingOptions.innerHTML = SAVINGS.map(m => `
+          <label><input type="radio" name="saving" value="${m.name}" required> ${m.name}</label>
+        `).join("");
+      } else if (gameState.age >= 22 && gameState.age <= 40) {
+        gameState.allowance = 25000 + Math.floor(Math.random() * 75000);
+        gameState.isYoung = false;
+        ageBand.textContent += ` (22–40): Random salary ₹${gameState.allowance.toLocaleString()}/month`;
+        investmentOptions.style.display = "block";
+        investmentOptions.innerHTML = RISK_OPTIONS.map(r => `
+          <label><input type="radio" name="risk" value="${r.name}" required> ${r.desc}</label>
+        `).join("");
+      } else if (gameState.age >= 40 && gameState.age <= 60) {
+        gameState.allowance = 100000 + Math.floor(Math.random() * 400000);
+        gameState.isYoung = false;
+        ageBand.textContent += ` (40–60): Random salary ₹${gameState.allowance.toLocaleString()}/month`;
+        investmentOptions.style.display = "block";
+        investmentOptions.innerHTML = RISK_OPTIONS.map(r => `
+          <label><input type="radio" name="risk" value="${r.name}" required> ${r.desc}</label>
+        `).join("");
+      }
+      renderBoard();
+    }
+
+    function submitChoices() {
+      if (gameState.isYoung) {
+        const saving = document.querySelector('input[name="saving"]:checked');
+        if (!saving) { alert("Choose a saving method!"); return; }
+        gameState.method = saving.value;
+        ageBand.textContent += ` | Method: ${gameState.method}`;
+        gameState.riskProfile = null;
+      } else {
+        const risk = document.querySelector('input[name="risk"]:checked');
+        if (!risk) { alert("Choose a risk profile!"); return; }
+        gameState.riskProfile = risk.value;
+        const opt = RISK_OPTIONS.find(r => r.name === risk.value);
+        gameState.stocksRatio = opt.pctStocks / 100;
+        gameState.method = `${opt.name} (${opt.pctStocks}% Stocks 📈)`;
+        ageBand.textContent += ` | Risk: ${gameState.riskProfile}`;
+      }
+      choicesDiv.style.display = "none";
+      diceBtn.disabled = false;
+      diceRoller.style.display = "flex";
+      currentAmount.textContent = `💰 Current Wealth: ₹${gameState.asset.toLocaleString()}`;
+      currentPhase.textContent = gameState.isYoung
+        ? `🐷 Phase: Savings (${gameState.method})`
+        : `📈 Phase: Investing (${gameState.method})`;
+      addEvent("🎲 Game started! Roll the dice to progress by months and build your wealth!");
+      renderBoard();
+    }
+
+    function renderBoard() {
+      board.innerHTML = "";
+      trophy.style.display = "none";
+      for (let i = 0; i < BOARD_SIZE; i++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.innerHTML = `<span class="number">${i+1}</span>`;
+        if (gameState.position === i) {
+          cell.classList.add("player");
+          cell.innerHTML += `<span class="token">✨</span>`; // <-- Star emoji as token
+        }
+        if (SNAKE_POSITIONS.includes(i)) {
+          cell.classList.add("snake");
+          cell.innerHTML += `<span class="event-dot">🐍</span>`;
+        }
+        if (LADDERS[i]) {
+          cell.classList.add("ladder");
+          cell.innerHTML += `<span class="event-dot">⬆️</span>`;
+        }
+        board.appendChild(cell);
+      }
+      if (gameState.position === BOARD_SIZE - 1) {
+        trophy.style.display = "block";
+      }
+    }
+
+    function addEvent(text, isBad = false) {
+      const eventDiv = document.createElement("div");
+      eventDiv.className = `event ${isBad ? "bad" : ""}`;
+      eventDiv.textContent = text;
+      events.appendChild(eventDiv);
+      events.scrollTop = events.scrollHeight;
+    }
+
+    async function rollDice() {
+      diceBtn.disabled = true;
+      diceAnim.classList.add("shake");
+      diceAnim.textContent = "🎲";
+      diceRolled.textContent = "";
+      // Show fast-changing dice (visual effect)
+      let interval = setInterval(() => {
+        diceAnim.textContent = Math.floor(Math.random() * 6) + 1;
+      }, 100);
+      // Roll for real after 1 second
+      setTimeout(async () => {
+        clearInterval(interval);
+        diceAnim.classList.remove("shake");
+        let finalRoll = Math.floor(Math.random() * 6) + 1;
+        gameState.lastRoll = finalRoll;
+        diceAnim.textContent = finalRoll;
+        diceRolled.textContent = `You rolled: ${finalRoll} 🎲`;
+        // Animate token movement
+        await moveToken(finalRoll);
+        diceBtn.disabled = (gameState.position === BOARD_SIZE - 1);
+      }, 1000);
+    }
+
+    async function moveToken(steps) {
+      let target = gameState.position + steps;
+      if (target >= BOARD_SIZE) target = BOARD_SIZE - 1;
+      let oldPos = gameState.position;
+      gameState.position = target;
+      renderBoard();
+
+      // Add allowance/salary
+      let prevAsset = gameState.asset;
+      if (gameState.isYoung) {
+        gameState.asset = Math.round(gameState.asset + gameState.allowance);
+        addEvent(`💸 Earned monthly allowance of ₹${gameState.allowance.toLocaleString()}`);
+      } else {
+        gameState.asset = Math.round(gameState.asset + gameState.allowance);
+        gameState.invested = Math.round(gameState.asset * gameState.stocksRatio);
+        addEvent(`💰 Earned salary of ₹${gameState.allowance.toLocaleString()} and invested ₹${gameState.invested.toLocaleString()} in stocks 📈`);
+      }
+
+      // Every year: returns
+      if (gameState.position % 12 === 11 || gameState.position === BOARD_SIZE-1) {
+        if (gameState.isYoung) {
+          const saving = SAVINGS.find(s => s.name === gameState.method);
+          if (saving && saving.returnPct > 0) {
+            const annualReturn = Math.round((gameState.asset - prevAsset) * saving.returnPct / 100);
+            gameState.asset += annualReturn;
+            addEvent(`📅 Yearly savings interest: ₹${annualReturn.toLocaleString()} (${saving.returnPct}% return)`);
+          }
+        } else {
+          const stocksReturn = Math.round(gameState.invested * 0.08);
+          gameState.asset += stocksReturn;
+          addEvent(`📅 Yearly stock returns: ₹${stocksReturn.toLocaleString()}`);
+        }
+      }
+
+      // Check for ladders
+      if (LADDERS[gameState.position]) {
+        const ladder = LADDERS[gameState.position];
+        await new Promise(r => setTimeout(r, 600));
+        if (gameState.isYoung) {
+          const bonus = Math.floor(gameState.allowance * 1.0);
+          gameState.asset += bonus;
+          gameState.position = ladder.to;
+          addEvent(`🎉 ${ladder.desc}! Jumped to cell ${ladder.to+1} and got a bonus of ₹${bonus.toLocaleString()}`);
+        } else {
+          const bonus = Math.round(gameState.invested * 1.0);
+          gameState.asset += bonus;
+          gameState.position = ladder.to;
+          addEvent(`🚀 Stock market boom! Jumped to cell ${ladder.to+1} and got ₹${bonus.toLocaleString()} bonus on your stocks! (85% return)`);
+        }
+        renderBoard();
+      }
+
+      // Check for snakes
+      if (SNAKE_POSITIONS.includes(gameState.position)) {
+        await new Promise(r => setTimeout(r, 600));
+        let loss;
+        let snake = SNAKE_LIST[gameState.position % 4];
+        if (gameState.isYoung) {
+          loss = Math.round(gameState.asset * snake.money);
+          gameState.asset = Math.max(0, gameState.asset - loss);
+          addEvent(`😱 ${snake.name}! ${snake.desc} Lost ₹${loss.toLocaleString()}.`, true);
+        } else {
+          const crashLoss = Math.round(gameState.invested * 0.5);
+          loss = crashLoss;
+          gameState.asset = Math.max(0, gameState.asset - crashLoss);
+          gameState.invested = Math.round(gameState.asset * gameState.stocksRatio);
+          addEvent(`💥 Stock market crash! Lost 65% of your stocks (₹${loss.toLocaleString()}).`, true);
+        }
+      }
+
+      // Update UI
+      renderBoard();
+      currentAmount.textContent = `💰 Current Wealth: ₹${gameState.asset.toLocaleString()}`;
+      if (gameState.position === BOARD_SIZE - 1) {
+        addEvent(`🏆 You reached the finish! Total wealth: ₹${gameState.asset.toLocaleString()}`);
+        diceBtn.disabled = true;
+        trophy.style.display = "block";
+      }
+    }
+
+    function resetGame() {
+      ageInput.value = "";
+      startBtn.disabled = true;
+      choicesDiv.style.display = "none";
+      savingOptions.innerHTML = "";
+      investmentOptions.innerHTML = "";
+      investmentOptions.style.display = "none";
+      ageBand.textContent = "";
+      currentAmount.textContent = "";
+      currentPhase.textContent = "";
+      diceRoller.style.display = "none";
+      message.textContent = "Enter your age to start! 🎲";
+      diceBtn.disabled = true;
+      trophy.style.display = "none";
+      diceAnim.textContent = "";
+      diceRolled.textContent = "";
+      gameState = { age: null, position: 0, asset: 0, allowance: 0, method: null, isYoung: false, riskProfile: null, stocksRatio: 0, invested: 0, dice: null, lastRoll: null };
+      events.innerHTML = "";
+      renderBoard();
+    }
+  </script>
+</body>
+</html>
